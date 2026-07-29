@@ -1,0 +1,20 @@
+#
+#- Enable use of custom solvers - JGen reads the solver name from controlDict
+#
+customSolver                  false;
+
+#
+# - Use additional custom solvers/tools
+# For the main solver this only works in custom workflows!
+#customSolver                  simpleFoam;
+
+#
+#- Conditional execution (optional)
+#
+foamToEnsight                 false;   # default: true and if a call to foamToEnsight is part of the workflow
+
+#
+#- Cleanup via post (optional)
+#
+delProcessors                 true;   # default: false
+

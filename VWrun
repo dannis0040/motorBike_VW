@@ -1,0 +1,78 @@
+#!/bin/sh
+cd ${0%/*} || exit 1                        # Run from this directory
+. $WM_PROJECT_DIR/bin/tools/RunFunctions    # Tutorial run functions
+
+rm -rf 0 500 processor* log.* postProcessing
+
+# Alternative decomposeParDict name:
+decompDict="-decomposeParDict system/decomposeParDict.6"
+## Standard decomposeParDict name:
+if [ ${1:-0} -gt 0 ]
+then
+  CORES=$1
+else
+  PHYSCORES=$(cut -d ',' -f1 /sys/devices/system/cpu/cpu*/topology/thread_siblings_list | sort -nu | wc -l)
+  TOTALCORES=$(grep -c processor /proc/cpuinfo)
+  CORES="$PHYSCORES"
+  if [ $TOTALCORES -gt $PHYSCORES ]
+  then
+    CORES="$CORES $TOTALCORES"
+  fi
+  for I in $(factor $PHYSCORES | awk '{print $2 " " $3 " " $4 }')
+  do
+    PHYSCORES=$( expr $PHYSCORES / $I )  
+    CORES="$CORES $PHYSCORES"
+  done
+fi
+
+# copy motorbike surface from resources directory
+#\cp $FOAM_TUTORIALS/resources/geometry/motorBike.obj.gz constant/triSurface/
+runApplication surfaceFeatureExtract
+
+runApplication blockMesh
+
+runApplication $decompDict decomposePar
+
+# Using distributedTriSurfaceMesh?
+if foamDictionary -entry geometry -value system/snappyHexMeshDict | \
+   grep -q distributedTriSurfaceMesh
+then
+    runParallel $decompDict surfaceRedistributePar motorBike.obj independent
+fi
+
+runParallel $decompDict snappyHexMesh -overwrite
+
+#- For non-parallel running: - set the initial fields
+# restore0Dir
+
+#- For parallel running: set the initial fields
+#restore0Dir -processor
+
+runParallel $decompDict patchSummary
+runParallel $decompDict checkMesh -writeFields '(nonOrthoAngle)' -constant
+runApplication reconstructParMesh -constant
+#runApplication reconstructPar -latestTime
+rm -rf processor*
+
+unset decompDict
+restore0Dir
+mv log.decomposePar log.decomposePar.mesh
+runApplication $decompDict renumberMesh -overwrite
+#runApplication $decompDict potentialFoam
+export I_MPI_PIN=0
+echo "Running on ($( grep -e 'model name'  /proc/cpuinfo | tail -1 ) )"
+for N in $CORES
+do
+  sed 's/NN/'${N}'/' system/decomposeParDict.NN > system/decomposeParDict
+  runApplication $decompDict decomposePar
+  runParallel $decompDict simpleFoam
+
+  awk -v P=$N '/^Time = / { T=$3 } T==470 && /ClockTime/ {WT1=$(NF-1) }  T==500 && /ClockTime/ {WT2=$(NF-1) ; T=0} END { print "MB_HW WallClockTime last 30 steps : " WT2-WT1 "( CoreSec " P*(WT2-WT1) ")"}' log.simpleFoam 
+  rm -rf processor* postProcessing
+  mv log.decomposePar log.decomposePar.$N
+  mv log.placedSimpleFoam log.simpleFoam.$N
+done
+
+
+
+#------------------------------------------------------------------------------

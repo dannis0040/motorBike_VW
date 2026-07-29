@@ -1,0 +1,3 @@
+# use OpenFOAM 19.12 
+# within the environment just do ./VWrun
+
